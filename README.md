@@ -1,2 +1,180 @@
-# multiscript
-a programming language exclusive to MultiSlice
+# MultiScript
+
+A scripting language made with **Haxe** and **C++**, built for MultiSlice and any Haxe/Lime game.
+
+- **`.ms`**: MultiScript source files.
+- **`.mss`**: compiled MultiScript files. They are pre-parsed, compressed and checksummed, so they load faster and do not ship the source.
+- Scripts are compiled into a tree of Haxe closures with variable slots resolved ahead of time, so there are no name lookups at runtime.
+- On C++ targets, the lexer and the `.mss` checksum run in native C++. Every other target uses the identical Haxe implementation.
+- Haxe interop: import Haxe classes and enums, construct them, call methods and read or write properties.
+
+## Install
+
+```bash
+haxelib git multiscript https://github.com/MultiSliceCrew/multiscript
+```
+
+```xml
+<haxelib name="multiscript" />
+```
+
+## Using it from Haxe
+
+```haxe
+import multiscript.MultiScript;
+
+var script = MultiScript.fromSource(source, 'scripts/test.ms');
+script.set('game', this);
+script.execute();
+script.call('onCreate');
+var hp = script.get('health');
+
+var bytes = MultiScript.compile(source, 'scripts/test.ms');
+var compiled = MultiScript.fromBytes(bytes, 'scripts/test.mss');
+```
+
+| API | Description |
+| --- | --- |
+| `fromSource`, `fromBytes`, `fromData`, `fromFile` | Create a script from `.ms` source or `.mss` bytes |
+| `execute()` | Run the top level of the script |
+| `call(name, args)` | Call a global function (returns `null` if it does not exist) |
+| `get`, `set`, `exists` | Read and write script globals |
+| `compile(source)` | Compile to `.mss` bytes |
+| `onPrint` | Receive `print` output |
+| `importer` | Load `import "file.ms"` modules (String source or Bytes) |
+| `allowHaxeTypes`, `blockedTypes` | Control which Haxe types scripts can import |
+| `MultiScript.sharedGlobals` | Globals visible to every script |
+
+Errors are thrown as `multiscript.MSError`, which carries `file`, `line` and `reason`.
+
+## The language
+
+```js
+import "utils.ms" as utils
+import flixel.FlxG
+
+const SPEED = 200
+var score = 0
+
+fun add(a, b = 1) => a + b
+fun total(...values) {
+  var sum = 0
+  for (value in values) sum += value
+  return sum
+}
+
+class Enemy {
+  var hp = 100
+  static var count = 0
+
+  fun new(name) {
+    this.name = name
+    Enemy.count++
+  }
+
+  fun hit(damage) {
+    hp -= damage
+    return hp <= 0
+  }
+
+  fun toString() => "Enemy(${name}, ${hp})"
+}
+
+class Boss extends Enemy {
+  fun new(name) {
+    super(name)
+    hp = 500
+  }
+  fun hit(damage) => super.hit(damage / 2)
+}
+
+fun main() {
+  var boss = new Boss("Daddy")
+  boss.hit(100)
+  print(boss, Enemy.count)
+
+  var list = [3, 1, 2].sort().map(x => x * 10)
+  var data = {name: "bf", combo: 0, notes: [0, 1, 2, 3]}
+  print(data.notes[-1], data?.missing ?? "none", list)
+
+  for (i in 0...4) if (i % 2 == 0) print(i)
+  for (key, value in data) print(key, value)
+
+  switch (data.name) {
+    case "bf", "pico": print("player")
+    default: print("someone else")
+  }
+
+  try {
+    error("oops")
+  } catch (e) {
+    print("caught", e)
+  } finally {
+    print("cleanup")
+  }
+}
+```
+
+- **Values:** `int`, `float`, `string`, `bool`, `null`, arrays, objects, maps, functions, classes, instances.
+- **Variables:** `var`, `let`, and `const` (assigning to a `const` is an error).
+- **Functions:**
+  - `fun name() {}`, `fun name() => expr` and `function` declarations
+  - Lambdas like `(a, b) => a + b` and `x => x * 2`
+  - Default parameters and `...rest` parameters
+  - Closures, and function declarations are hoisted
+- **Classes:**
+  - Fields, `static` fields and methods
+  - `extends` a script class or a Haxe class (the Haxe object becomes the instance base)
+  - `super(...)` and `super.method()`
+  - Inside methods, fields can be used without `this`
+- **Operator methods:** `add`, `sub`, `mul`, `div`, `mod`, `pow`, `neg`, `get`, `set`, `iterator`, `toString`.
+- **Operators:**
+  - Arithmetic: `+ - * / % **`
+  - Comparison: `== != < <= > >=`
+  - Logic: `&& || !` (they return operand values, like JS)
+  - Null handling: `?? ?. ?.[]`
+  - Bitwise: `& | ^ ~ << >>`
+  - Assignment: `= += -= *= /= %= **= ??= &= |= ^= <<= >>=`
+  - Others: `++ --`, `a ? b : c`, `is`, and ranges `a...b`
+- **Strings:** `"..."` or `'...'`, with `${expr}` interpolation and the escapes `\n \t \r \0 \xNN \u{NNNN}`.
+- **Control flow:** `if/else`, `while`, `do/while`, `for (x in iterable)`, `for (key, value in iterable)`, `switch` (no fallthrough), `break`, `continue`, `return`, `throw`, `try/catch/finally`.
+- **Modules:** `import "file.ms" as name`, `import "file.ms"` (merges its globals) and `import haxe.Class as Alias`.
+
+### Built-ins
+
+`print`, `str`, `int`, `float`, `bool`, `len`, `typeof`, `keys`, `values`, `has`, `range`, `assert`, `error`, `time`, `chr`, `ord`, `isInstance`, `call`, `copy`, `map`.
+
+The `math` and `json` objects:
+
+| `math` | `json` |
+| --- | --- |
+| `floor`, `ceil`, `round`, `abs`, `sqrt`, `pow` | `parse` |
+| `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` | `stringify` |
+| `exp`, `log`, `min`, `max` | |
+| `random`, `randomInt`, `randomFloat` | |
+| `lerp`, `clamp`, `sign`, `isNaN`, `isFinite` | |
+| constants `PI`, `E`, `INF`, `NAN` | |
+
+String methods:
+
+- **Case and trimming:** `upper`, `lower`, `trim`, `ltrim`, `rtrim`
+- **Searching:** `contains`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`
+- **Slicing and splitting:** `split`, `substr`, `substring`, `slice`, `chars`, `lines`
+- **Characters:** `charAt`, `code`
+- **Building:** `replace`, `repeat`, `padStart`, `padEnd`, `reverse`
+- **Converting:** `toInt`, `toFloat`
+
+Array methods:
+
+- **Adding and removing:** `push`, `pop`, `shift`, `unshift`, `insert`, `remove`, `removeAt`, `splice`, `clear`
+- **Searching:** `indexOf`, `lastIndexOf`, `contains`, `find`, `findIndex`, `some`, `every`
+- **Transforming:** `join`, `slice`, `concat`, `reverse`, `sort`, `map`, `filter`, `reduce`, `forEach`, `flatten`, `copy`
+- **Inspecting:** `first`, `last`, `isEmpty`, `sum`, `min`, `max`
+
+## Command line
+
+```bash
+haxelib run multiscript run game.ms
+haxelib run multiscript compile scripts/
+haxelib run multiscript check scripts/
+```

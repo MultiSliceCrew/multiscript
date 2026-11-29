@@ -1,0 +1,13 @@
+{
+	"name": "multiscript",
+	"url": "https://github.com/MultiSliceCrew/multiscript",
+	"license": "MIT",
+	"tags": ["scripting", "language", "interpreter", "cpp", "hxcpp", "modding", "multislice"],
+	"description": "MultiScript: a scripting language made with Haxe and C++, with .ms source files and compiled .mss files.",
+	"version": "1.0.0",
+	"releasenote": "First release: lexer, parser, closure compiler, classes, modules, Haxe interop, native C++ lexer and .mss bytecode.",
+	"classPath": "source",
+	"main": "Run",
+	"contributors": ["Brenninho123"],
+	"dependencies": {}
+}
