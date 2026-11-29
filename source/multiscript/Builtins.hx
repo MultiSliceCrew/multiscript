@@ -56,6 +56,22 @@ class Builtins
     define('call', args -> rt.callValue(args[0], args.length > 1 && args[1] != null ? args[1] : []));
     define('copy', args -> copy(rt, args[0]));
     define('map', args -> new Map<String, Dynamic>());
+    define('format', args -> format(rt, rt.stringify(args[0]), args.slice(1)));
+    define('zip', args -> {
+      final a:Array<Dynamic> = rt.toArray(args[0]);
+      final b:Array<Dynamic> = rt.toArray(args[1]);
+      return [for (i in 0...(a.length < b.length ? a.length : b.length)) ([a[i], b[i]] : Array<Dynamic>)];
+    });
+    define('enumerate', args -> {
+      final items:Array<Dynamic> = rt.toArray(args[0]);
+      return [for (i in 0...items.length) ([i, items[i]] : Array<Dynamic>)];
+    });
+    define('sorted', args -> arrayMethod(rt, rt.toArray(args[0]).copy(), 'sort', args.slice(1)));
+    define('reversed', args -> {
+      final items:Array<Dynamic> = rt.toArray(args[0]).copy();
+      items.reverse();
+      return items;
+    });
 
     map.set('math', createMath(rt));
     map.set('json', createJson(rt));
@@ -100,6 +116,10 @@ class Builtins
       final value:Float = toFloat(args[0]);
       return value > 0 ? 1 : (value < 0 ? -1 : 0);
     });
+    define('roundTo', args -> {
+      final factor:Float = Math.pow(10, toInt(args[1]));
+      return Math.round(toFloat(args[0]) * factor) / factor;
+    });
     define('isNaN', args -> Math.isNaN(toFloat(args[0])));
     define('isFinite', args -> Math.isFinite(toFloat(args[0])));
     Reflect.setField(math, 'PI', Math.PI);
@@ -115,6 +135,37 @@ class Builtins
     Reflect.setField(json, 'parse', Reflect.makeVarArgs(args -> haxe.Json.parse(rt.stringify(args[0]))));
     Reflect.setField(json, 'stringify', Reflect.makeVarArgs(args -> haxe.Json.stringify(plain(rt, args[0]), null, args.length > 1 ? rt.stringify(args[1]) : null)));
     return json;
+  }
+
+  public static function format(rt:Runtime, template:String, args:Array<Dynamic>):String
+  {
+    final named:Dynamic = args.length == 1 && !Std.isOfType(args[0], Array) && (Runtime.isAnonymous(args[0]) || Std.isOfType(args[0], MSInstance)) ? args[0] : null;
+    final buffer:StringBuf = new StringBuf();
+    var index:Int = 0;
+    var auto:Int = 0;
+    while (index < template.length)
+    {
+      final open:Int = template.indexOf('{', index);
+      if (open < 0)
+      {
+        buffer.add(template.substr(index));
+        break;
+      }
+      final close:Int = template.indexOf('}', open);
+      if (close < 0)
+      {
+        buffer.add(template.substr(index));
+        break;
+      }
+      buffer.add(template.substring(index, open));
+      final key:String = StringTools.trim(template.substring(open + 1, close));
+      final position:Null<Int> = key.length == 0 ? auto++ : Std.parseInt(key);
+      if (position != null) buffer.add(position < args.length ? rt.stringify(args[position]) : '');
+      else if (named != null) buffer.add(rt.stringify(rt.getField(named, key)));
+      else buffer.add('{' + key + '}');
+      index = close + 1;
+    }
+    return buffer.toString();
   }
 
   static function pick(rt:Runtime, args:Array<Dynamic>, direction:Int):Dynamic
@@ -261,6 +312,9 @@ class Builtins
       case 'isEmpty': text.length == 0;
       case 'toString': text;
       case 'toInt': toInt(text);
+      case 'format': format(rt, text, args);
+      case 'count': text.split(rt.stringify(args[0])).length - 1;
+      case 'capitalize': text.length == 0 ? text : text.charAt(0).toUpperCase() + text.substr(1);
       case 'toFloat': toFloat(text);
       default: rt.error('Unknown string method "' + name + '"');
     }
@@ -386,6 +440,41 @@ class Builtins
           else result.push(item);
         }
         return result;
+      case 'unique':
+        final result:Array<Dynamic> = [];
+        for (item in array)
+        {
+          var seen:Bool = false;
+          for (existing in result) if (rt.equals(existing, item)) seen = true;
+          if (!seen) result.push(item);
+        }
+        return result;
+      case 'count':
+        if (args.length == 0) return array.length;
+        var total:Int = 0;
+        for (i in 0...array.length) if (Std.isOfType(args[0], MSFunction) || Reflect.isFunction(args[0]) ? rt.truthy(callback(rt, args[0], array[i], i)) : rt.equals(array[i], args[0])) total++;
+        return total;
+      case 'chunk':
+        final size:Int = toInt(args[0]);
+        if (size <= 0) return rt.error('chunk size must be above 0');
+        return [for (i in 0...Math.ceil(array.length / size)) array.slice(i * size, i * size + size)];
+      case 'groupBy':
+        final groups:Dynamic = {};
+        for (i in 0...array.length)
+        {
+          final key:String = rt.stringify(callback(rt, args[0], array[i], i));
+          var group:Null<Array<Dynamic>> = Reflect.field(groups, key);
+          if (group == null)
+          {
+            group = [];
+            Reflect.setField(groups, key, group);
+          }
+          group.push(array[i]);
+        }
+        return groups;
+      case 'sortBy':
+        array.sort((a, b) -> rt.compare(rt.callValue(args[0], [a]), rt.callValue(args[0], [b])));
+        return array;
       case 'toString':
         return rt.stringify(array);
       default:

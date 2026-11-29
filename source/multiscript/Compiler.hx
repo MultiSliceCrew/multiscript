@@ -245,8 +245,50 @@ class Compiler
     return info;
   }
 
+  static function hasSpread(items:Array<Expr>):Bool
+  {
+    for (item in items) if (item.e.match(ESpread(_))) return true;
+    return false;
+  }
+
+  function compileSpreadList(items:Array<Expr>):Frame->Array<Dynamic>
+  {
+    final runtime:Runtime = rt;
+    final spreads:Array<Bool> = [];
+    final compiled:Array<Eval> = [];
+    for (item in items)
+    {
+      switch (item.e)
+      {
+        case ESpread(value):
+          spreads.push(true);
+          compiled.push(compile(value));
+        default:
+          spreads.push(false);
+          compiled.push(compile(item));
+      }
+    }
+    return f -> {
+      final result:Array<Dynamic> = [];
+      for (i in 0...compiled.length)
+      {
+        final value:Dynamic = compiled[i](f);
+        if (spreads[i])
+        {
+          if (value != null) for (item in runtime.iterate(value)) result.push(item);
+        }
+        else
+        {
+          result.push(value);
+        }
+      }
+      return result;
+    };
+  }
+
   function compileArgs(args:Array<Expr>):Frame->Array<Dynamic>
   {
+    if (hasSpread(args)) return compileSpreadList(args);
     final compiled:Array<Eval> = [for (arg in args) compile(arg)];
     return switch (compiled.length)
     {
@@ -297,8 +339,27 @@ class Compiler
         };
 
       case EArray(items):
+        if (hasSpread(items))
+        {
+          final list:Frame->Array<Dynamic> = compileSpreadList(items);
+          return f -> list(f);
+        }
         final compiled:Array<Eval> = [for (item in items) compile(item)];
         return f -> [for (item in compiled) item(f)];
+
+      case EObject(fields) if (Lambda.exists(fields, field -> field.key == '...')):
+        final keys:Array<String> = [for (field in fields) field.key];
+        final values:Array<Eval> = [for (field in fields) compile(field.value)];
+        return f -> {
+          final object:Dynamic = {};
+          for (i in 0...keys.length)
+          {
+            final value:Dynamic = values[i](f);
+            if (keys[i] == '...') runtime.spreadInto(object, value);
+            else Reflect.setField(object, keys[i], runtime.toHaxeValue(value));
+          }
+          return object;
+        };
 
       case EObject(fields):
         final keys:Array<String> = [for (field in fields) field.key];
@@ -426,6 +487,11 @@ class Compiler
         final steps:Array<Eval> = [];
         for (decl in decls)
         {
+          if (decl.pattern != null)
+          {
+            steps.push(compileDestructure(decl.pattern, compile(decl.value), decl.constant));
+            continue;
+          }
           final isFunction:Bool = decl.value != null && decl.value.e.match(EFunction(_));
           var define:Null<Frame->Dynamic->Void> = isFunction ? definer(decl.name, decl.constant) : null;
           final value:Null<Eval> = decl.value == null ? null : compile(decl.value);
@@ -569,6 +635,65 @@ class Compiler
 
       case EImport(path, alias, isFile):
         return compileImport(path, alias, isFile, line);
+
+      case ESpread(_):
+        return fail('Spread "..." can only be used in arrays, objects and calls', line);
+
+      case ESafeCall(target, args):
+        final callee:Eval = compile(target);
+        final argsEval:Frame->Array<Dynamic> = compileArgs(args);
+        return f -> {
+          final fn:Dynamic = callee(f);
+          return fn == null ? null : runtime.callValue(fn, argsEval(f));
+        };
+
+      case EMatch(subject, cases, fallback):
+        final s:Eval = compile(subject);
+        final caseValues:Array<Array<Eval>> = [for (c in cases) [for (v in c.values) compile(v)]];
+        final guards:Array<Null<Eval>> = [for (c in cases) c.guard == null ? null : compile(c.guard)];
+        final results:Array<Eval> = [for (c in cases) compile(c.value)];
+        final otherwise:Null<Eval> = fallback == null ? null : compile(fallback);
+        return f -> {
+          final value:Dynamic = s(f);
+          for (i in 0...caseValues.length)
+          {
+            var matched:Bool = false;
+            for (candidate in caseValues[i])
+            {
+              final expected:Dynamic = candidate(f);
+              if (runtime.equals(value, expected) || (Std.isOfType(expected, MSRange) && runtime.contains(expected, value)))
+              {
+                matched = true;
+                break;
+              }
+            }
+            final guard:Null<Eval> = guards[i];
+            if (matched && (guard == null || runtime.truthy(guard(f)))) return results[i](f);
+          }
+          return otherwise == null ? null : otherwise(f);
+        };
+
+      case EEnum(name, values):
+        final define:Frame->Dynamic->Void = definer(name, true);
+        final names:Array<String> = [for (v in values) v.name];
+        final explicit:Array<Null<Eval>> = [for (v in values) v.value == null ? null : compile(v.value)];
+        return f -> {
+          final object:Dynamic = {};
+          final lookup:Map<String, String> = new Map();
+          var next:Int = 0;
+          for (i in 0...names.length)
+          {
+            final custom:Null<Eval> = explicit[i];
+            final value:Dynamic = custom == null ? next : custom(f);
+            if (Std.isOfType(value, Int)) next = (value : Int) + 1;
+            Reflect.setField(object, names[i], value);
+            lookup.set(runtime.stringify(value), names[i]);
+          }
+          Reflect.setField(object, 'names', names.copy());
+          Reflect.setField(object, 'nameOf', Reflect.makeVarArgs(args -> lookup.get(runtime.stringify(args[0]))));
+          define(f, object);
+          return null;
+        };
     }
   }
 
@@ -617,6 +742,7 @@ class Compiler
           return left != null ? left : b(f);
         };
       case 'is': f -> runtime.isInstance(a(f), b(f));
+      case 'in': f -> runtime.contains(b(f), a(f));
       default: f -> runtime.bitwise(op, a(f), b(f));
     }
   }
@@ -898,6 +1024,53 @@ class Compiler
     };
   }
 
+  function compileDestructure(pattern:Pattern, value:Eval, constant:Bool):Eval
+  {
+    final runtime:Runtime = rt;
+    switch (pattern)
+    {
+      case PArray(names, rest):
+        final defines:Array<Null<Frame->Dynamic->Void>> = [for (name in names) name == null ? null : definer(name, constant)];
+        final restDefine:Null<Frame->Dynamic->Void> = rest == null ? null : definer(rest, constant);
+        return f -> {
+          final source:Array<Dynamic> = runtime.toArray(value(f));
+          for (i in 0...defines.length)
+          {
+            final define:Null<Frame->Dynamic->Void> = defines[i];
+            if (define != null) define(f, i < source.length ? source[i] : null);
+          }
+          if (restDefine != null) restDefine(f, source.slice(defines.length));
+          return null;
+        };
+      case PObject(fields, rest):
+        final keys:Array<String> = [for (field in fields) field.key];
+        final fallbacks:Array<Null<Eval>> = [for (field in fields) field.value == null ? null : compile(field.value)];
+        final defines:Array<Frame->Dynamic->Void> = [for (field in fields) definer(field.name, constant)];
+        final restDefine:Null<Frame->Dynamic->Void> = rest == null ? null : definer(rest, constant);
+        return f -> {
+          final source:Dynamic = value(f);
+          if (source == null) return runtime.error('Cannot destructure null');
+          for (i in 0...keys.length)
+          {
+            var item:Dynamic = runtime.getField(source, keys[i]);
+            final fallback:Null<Eval> = fallbacks[i];
+            if (item == null && fallback != null) item = fallback(f);
+            defines[i](f, item);
+          }
+          if (restDefine != null)
+          {
+            final remaining:Dynamic = {};
+            for (pair in runtime.iteratePairs(source))
+            {
+              if (Std.isOfType(pair.key, String) && !keys.contains(pair.key)) Reflect.setField(remaining, pair.key, pair.value);
+            }
+            restDefine(f, remaining);
+          }
+          return null;
+        };
+    }
+  }
+
   function compileClass(decl:ClassDecl, line:Int):Eval
   {
     final runtime:Runtime = rt;
@@ -944,6 +1117,25 @@ class Compiler
       methodStatic.push(method.isStatic);
     }
 
+    final getterNames:Array<String> = [];
+    final getterInfos:Array<FunctionInfo> = [];
+    for (getter in (decl.getters == null ? [] : decl.getters))
+    {
+      final info:FunctionInfo = compileFunction(getter);
+      info.name = decl.name + '.get ' + getter.name;
+      getterNames.push(getter.name);
+      getterInfos.push(info);
+    }
+    final setterNames:Array<String> = [];
+    final setterInfos:Array<FunctionInfo> = [];
+    for (setter in (decl.setters == null ? [] : decl.setters))
+    {
+      final info:FunctionInfo = compileFunction(setter);
+      info.name = decl.name + '.set ' + setter.name;
+      setterNames.push(setter.name);
+      setterInfos.push(info);
+    }
+
     classRef = previousRef;
     final name:String = decl.name;
 
@@ -964,6 +1156,8 @@ class Compiler
         if (methodStatic[i]) cls.statics.set(methodNames[i], new MSFunction(runtime, methodInfos[i], f, cls));
         else cls.methods.set(methodNames[i], new MSFunction(runtime, methodInfos[i], f, null));
       }
+      for (i in 0...getterNames.length) cls.getters.set(getterNames[i], new MSFunction(runtime, getterInfos[i], f, null));
+      for (i in 0...setterNames.length) cls.setters.set(setterNames[i], new MSFunction(runtime, setterInfos[i], f, null));
       define(f, cls);
       for (i in 0...staticNames.length)
       {

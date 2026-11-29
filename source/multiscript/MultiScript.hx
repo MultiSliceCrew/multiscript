@@ -7,7 +7,7 @@ import multiscript.Values;
 
 class MultiScript
 {
-  public static inline final VERSION:String = '1.0.0';
+  public static inline final VERSION:String = '1.1.0';
 
   public static final EXTENSIONS:Array<String> = ['ms', 'mss'];
 

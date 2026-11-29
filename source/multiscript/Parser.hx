@@ -20,7 +20,7 @@ class Parser
     ['^'],
     ['&'],
     ['==', '!='],
-    ['<', '<=', '>', '>=', 'is'],
+    ['<', '<=', '>', '>=', 'is', 'in'],
     ['<<', '>>'],
     ['...'],
     ['+', '-'],
@@ -137,6 +137,13 @@ class Parser
           final decls:Array<VarDecl> = [];
           do
           {
+            if (peekPunct('[') || peekPunct('{'))
+            {
+              final pattern:Pattern = parsePattern();
+              expectPunct('=');
+              decls.push({name: '', value: parseExpr(), constant: constant, pattern: pattern});
+              continue;
+            }
             final name:String = expectIdent();
             final value:Null<Expr> = acceptPunct('=') ? parseExpr() : null;
             decls.push({name: name, value: value, constant: constant});
@@ -150,6 +157,24 @@ class Parser
           final decl:FunctionDecl = parseFunctionRest(expectIdent(), false);
           skipSemicolons();
           return make(EFunDecl(decl), line);
+
+        case 'enum' if (types[pos + 1] == Lexer.IDENT && peekPunct('{', 2)):
+          pos++;
+          final name:String = expectIdent();
+          expectPunct('{');
+          final values:Array<EnumValue> = [];
+          while (!acceptPunct('}'))
+          {
+            final valueName:String = expectName();
+            values.push({name: valueName, value: acceptPunct('=') ? parseExpr() : null});
+            if (!acceptPunct(',') && !acceptPunct(';'))
+            {
+              expectPunct('}');
+              break;
+            }
+          }
+          skipSemicolons();
+          return make(EEnum(name, values), line);
 
         case 'class':
           pos++;
@@ -276,6 +301,56 @@ class Parser
     return types[pos] == Lexer.EOF || peekPunct(';') || peekPunct('}') || peekWord('case') || peekWord('default');
   }
 
+  function parsePattern():Pattern
+  {
+    if (acceptPunct('['))
+    {
+      final names:Array<Null<String>> = [];
+      var rest:Null<String> = null;
+      while (!acceptPunct(']'))
+      {
+        if (acceptPunct('...'))
+        {
+          rest = expectIdent();
+          acceptPunct(',');
+          expectPunct(']');
+          break;
+        }
+        if (peekPunct(',')) names.push(null);
+        else names.push(expectIdent());
+        if (!acceptPunct(','))
+        {
+          expectPunct(']');
+          break;
+        }
+      }
+      return PArray(names, rest);
+    }
+    expectPunct('{');
+    final fields:Array<PatternField> = [];
+    var rest:Null<String> = null;
+    while (!acceptPunct('}'))
+    {
+      if (acceptPunct('...'))
+      {
+        rest = expectIdent();
+        acceptPunct(',');
+        expectPunct('}');
+        break;
+      }
+      final key:String = types[pos] == Lexer.STRING ? texts[pos++] : expectName();
+      final name:String = acceptPunct(':') ? expectIdent() : key;
+      final value:Null<Expr> = acceptPunct('=') ? parseExpr() : null;
+      fields.push({key: key, name: name, value: value});
+      if (!acceptPunct(','))
+      {
+        expectPunct('}');
+        break;
+      }
+    }
+    return PObject(fields, rest);
+  }
+
   function parseImport(line:Int):Expr
   {
     if (types[pos] == Lexer.STRING)
@@ -352,6 +427,25 @@ class Parser
       if (types[pos] == Lexer.EOF) unexpected('"}"');
       if (acceptPunct(';')) continue;
       final isStatic:Bool = acceptWord('static');
+      if ((peekWord('get') || peekWord('set')) && types[pos + 1] == Lexer.IDENT && peekPunct('(', 2))
+      {
+        final isGetter:Bool = texts[pos] == 'get';
+        pos++;
+        final accessorName:String = expectName();
+        final accessor:FunctionDecl = parseFunctionRest(accessorName, false);
+        if (isGetter)
+        {
+          if (decl.getters == null) decl.getters = [];
+          decl.getters.push(accessor);
+        }
+        else
+        {
+          if (decl.setters == null) decl.setters = [];
+          decl.setters.push(accessor);
+        }
+        skipSemicolons();
+        continue;
+      }
       if (acceptWord('var') || acceptWord('let') || acceptWord('const'))
       {
         do
@@ -466,7 +560,8 @@ class Parser
     while (true)
     {
       final line:Int = currentLine();
-      final isOp:Bool = (types[pos] == Lexer.PUNCT || (types[pos] == Lexer.IDENT && texts[pos] == 'is')) && ops.contains(texts[pos]);
+      final isOp:Bool = (types[pos] == Lexer.PUNCT || (types[pos] == Lexer.IDENT && (texts[pos] == 'is' || texts[pos] == 'in')))
+        && ops.contains(texts[pos]);
       if (!isOp) break;
       final op:String = texts[pos++];
       final right:Expr = parseBinary(level + 1);
@@ -517,7 +612,11 @@ class Parser
       }
       else if (acceptPunct('?.'))
       {
-        if (acceptPunct('['))
+        if (peekPunct('('))
+        {
+          expr = make(ESafeCall(expr, parseArgs()), line);
+        }
+        else if (acceptPunct('['))
         {
           final index:Expr = parseExpr();
           expectPunct(']');
@@ -558,7 +657,8 @@ class Parser
     do
     {
       if (peekPunct(')')) break;
-      args.push(parseExpr());
+      if (acceptPunct('...')) args.push(make(ESpread(parseExpr()), currentLine()));
+      else args.push(parseExpr());
     }
     while (acceptPunct(','));
     expectPunct(')');
@@ -616,6 +716,18 @@ class Parser
         case 'super':
           pos++;
           return make(ESuper, line);
+        case 'match' if (peekPunct('(', 1)):
+          final saved:Int = pos;
+          pos++;
+          expectPunct('(');
+          final subject:Expr = parseExpr();
+          expectPunct(')');
+          if (!peekPunct('{'))
+          {
+            pos = saved + 1;
+            return make(EIdent('match'), line);
+          }
+          return parseMatchBody(subject, line);
         case 'fun', 'function':
           pos++;
           final name:Null<String> = types[pos] == Lexer.IDENT ? expectIdent() : null;
@@ -652,7 +764,8 @@ class Parser
           final items:Array<Expr> = [];
           while (!acceptPunct(']'))
           {
-            items.push(parseExpr());
+            if (acceptPunct('...')) items.push(make(ESpread(parseExpr()), currentLine()));
+            else items.push(parseExpr());
             if (!acceptPunct(','))
             {
               expectPunct(']');
@@ -665,6 +778,16 @@ class Parser
           final fields:Array<ObjectField> = [];
           while (!acceptPunct('}'))
           {
+            if (acceptPunct('...'))
+            {
+              fields.push({key: '...', value: parseExpr()});
+              if (!acceptPunct(','))
+              {
+                expectPunct('}');
+                break;
+              }
+              continue;
+            }
             final key:String = if (types[pos] == Lexer.STRING || types[pos] == Lexer.IDENT || types[pos] == Lexer.NUMBER) texts[pos++] else unexpected('a key');
             if (acceptPunct(':')) fields.push({key: key, value: parseExpr()});
             else fields.push({key: key, value: make(EIdent(key), line)});
@@ -680,6 +803,33 @@ class Parser
     }
 
     return unexpected('an expression');
+  }
+
+  function parseMatchBody(subject:Expr, line:Int):Expr
+  {
+    expectPunct('{');
+    final cases:Array<MatchCase> = [];
+    var fallback:Null<Expr> = null;
+    while (!acceptPunct('}'))
+    {
+      if (types[pos] == Lexer.EOF) unexpected('"}"');
+      if (peekWord('_') || peekWord('default'))
+      {
+        pos++;
+        expectPunct('=>');
+        fallback = parseExpr();
+      }
+      else
+      {
+        final values:Array<Expr> = [parseTernary()];
+        while (acceptPunct(',')) values.push(parseTernary());
+        final guard:Null<Expr> = acceptWord('if') ? parseTernary() : null;
+        expectPunct('=>');
+        cases.push({values: values, guard: guard, value: parseExpr()});
+      }
+      while (acceptPunct(',') || acceptPunct(';')) {}
+    }
+    return make(EMatch(subject, cases, fallback), line);
   }
 
   function parseArrowBody():Expr

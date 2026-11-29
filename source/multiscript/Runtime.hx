@@ -118,6 +118,8 @@ class Runtime
     {
       final instance:MSInstance = self;
       if (instance.fields.exists(name)) return instance.fields.get(name);
+      final getter:Null<MSFunction> = instance.cls.findGetter(name);
+      if (getter != null) return invokeAs(getter, instance, []);
       final method:Null<MSFunction> = instance.cls.findMethod(name);
       if (method != null) return method.bind(instance);
     }
@@ -138,6 +140,11 @@ class Runtime
     if (Std.isOfType(self, MSInstance) && (self : MSInstance).fields.exists(name))
     {
       (self : MSInstance).fields.set(name, value);
+      return value;
+    }
+    if (Std.isOfType(self, MSInstance) && (self : MSInstance).cls.findSetter(name) != null)
+    {
+      invokeAs((self : MSInstance).cls.findSetter(name), self, [value]);
       return value;
     }
     if (Std.isOfType(self, MSClass) && (self : MSClass).statics.exists(name))
@@ -420,6 +427,8 @@ class Runtime
     {
       final instance:MSInstance = target;
       if (instance.fields.exists(name)) return instance.fields.get(name);
+      final getter:Null<MSFunction> = instance.cls.findGetter(name);
+      if (getter != null) return invokeAs(getter, instance, []);
       final method:Null<MSFunction> = instance.cls.findMethod(name);
       if (method != null) return method.bind(instance);
       if (instance.base != null) return Reflect.getProperty(instance.base, name);
@@ -460,6 +469,15 @@ class Runtime
     if (Std.isOfType(target, MSInstance))
     {
       final instance:MSInstance = target;
+      if (!instance.fields.exists(name))
+      {
+        final setter:Null<MSFunction> = instance.cls.findSetter(name);
+        if (setter != null)
+        {
+          invokeAs(setter, instance, [value]);
+          return value;
+        }
+      }
       if (instance.base == null || instance.fields.exists(name)) instance.fields.set(name, value);
       else Reflect.setProperty(instance.base, name, toHaxeValue(value));
       return value;
@@ -706,6 +724,46 @@ class Runtime
     if (isAnonymous(value)) return [for (key in Reflect.fields(value)) new KeyValue(key, Reflect.field(value, key))].iterator();
     var index:Int = 0;
     return [for (item in iterate(value)) new KeyValue(index++, item)].iterator();
+  }
+
+  public function contains(container:Dynamic, item:Dynamic):Bool
+  {
+    if (container == null) return false;
+    if (Std.isOfType(container, Array))
+    {
+      for (value in (container : Array<Dynamic>)) if (equals(value, item)) return true;
+      return false;
+    }
+    if (Std.isOfType(container, String)) return (container : String).indexOf(stringify(item)) >= 0;
+    if (Std.isOfType(container, MSRange))
+    {
+      final range:MSRange = container;
+      return isNumber(item) && (item : Float) >= range.from && (item : Float) < range.to;
+    }
+    if (Std.isOfType(container, IMap)) return (container : IMap<Dynamic, Dynamic>).exists(item);
+    if (Std.isOfType(container, MSInstance))
+    {
+      final instance:MSInstance = container;
+      if (instance.cls.findMethod('contains') != null) return truthy(callMethod(instance, 'contains', [item]));
+      return instance.fields.exists(stringify(item));
+    }
+    if (isAnonymous(container)) return Reflect.hasField(container, stringify(item));
+    return false;
+  }
+
+  public function toArray(value:Dynamic):Array<Dynamic>
+  {
+    if (Std.isOfType(value, Array)) return value;
+    return [for (item in iterate(value)) item];
+  }
+
+  public function spreadInto(target:Dynamic, source:Dynamic):Void
+  {
+    if (source == null) return;
+    for (pair in iteratePairs(source))
+    {
+      if (Std.isOfType(pair.key, String)) Reflect.setField(target, pair.key, toHaxeValue(pair.value));
+    }
   }
 
   public function makeObject(keys:Array<String>, values:Array<Dynamic>):Dynamic

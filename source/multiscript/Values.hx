@@ -107,6 +107,10 @@ class MSClass
 
   public var statics:Map<String, Dynamic> = new Map();
 
+  public var getters:Map<String, MSFunction> = new Map();
+
+  public var setters:Map<String, MSFunction> = new Map();
+
   public var frame:Null<Frame>;
 
   public var runtime(default, null):Runtime;
@@ -127,6 +131,30 @@ class MSClass
     {
       final method:Null<MSFunction> = current.methods.get(name);
       if (method != null) return method;
+      current = current.parent;
+    }
+    return null;
+  }
+
+  public function findGetter(name:String):Null<MSFunction>
+  {
+    var current:Null<MSClass> = this;
+    while (current != null)
+    {
+      final getter:Null<MSFunction> = current.getters.get(name);
+      if (getter != null) return getter;
+      current = current.parent;
+    }
+    return null;
+  }
+
+  public function findSetter(name:String):Null<MSFunction>
+  {
+    var current:Null<MSClass> = this;
+    while (current != null)
+    {
+      final setter:Null<MSFunction> = current.setters.get(name);
+      if (setter != null) return setter;
       current = current.parent;
     }
     return null;

@@ -140,6 +140,45 @@ fun main() {
 - **Control flow:** `if/else`, `while`, `do/while`, `for (x in iterable)`, `for (key, value in iterable)`, `switch` (no fallthrough), `break`, `continue`, `return`, `throw`, `try/catch/finally`.
 - **Modules:** `import "file.ms" as name`, `import "file.ms"` (merges its globals) and `import haxe.Class as Alias`.
 
+### New in 1.1
+
+```js
+enum Rank { SICK, GOOD = 5, BAD }
+
+class Temperature {
+  var celsius = 0
+  get fahrenheit() => celsius * 9 / 5 + 32
+  set fahrenheit(value) { celsius = (value - 32) * 5 / 9 }
+}
+
+var [first, second, ...others] = [1, 2, 3, 4]
+var {x, y: why = 9, ...remaining} = {x: 1, z: 3}
+var merged = [0, ...others, 5]
+var options = {...defaults, speed: 2}
+total(...merged)
+
+var grade = match (score) {
+  90...101 => "S",
+  80...90 if score > 85 => "A+",
+  80...90 => "A",
+  _ => "B"
+}
+
+print(3 in merged, "a" in "cat", "x" in {x: 1}, callback?.())
+print(format("{0} hit {name}", 1, {name: "bf"}), Rank.nameOf(5))
+```
+
+- **Spread:** `...` works in arrays, objects and function calls.
+- **Destructuring:** `var [a, b, ...rest] = list` and `var {key, other: alias = fallback, ...rest} = object`.
+- **`match` expressions:** they return a value. Cases can list several values, use ranges, and add an `if` guard. `_` is the fallback.
+- **Enums:** `enum` with automatic or explicit values, plus `names` and `nameOf(value)`.
+- **Class properties:** `get name()` and `set name(value)`.
+- **`in` operator:** works on arrays, strings, ranges, maps, objects and instances.
+- **Safe calls:** `fn?.()` returns `null` when `fn` is null.
+- **New built-ins:** `format`, `zip`, `enumerate`, `sorted`, `reversed` and `math.roundTo`.
+- **New string methods:** `format`, `count`, `capitalize`.
+- **New array methods:** `unique`, `count`, `chunk`, `groupBy`, `sortBy`.
+
 ### Built-ins
 
 `print`, `str`, `int`, `float`, `bool`, `len`, `typeof`, `keys`, `values`, `has`, `range`, `assert`, `error`, `time`, `chr`, `ord`, `isInstance`, `call`, `copy`, `map`.

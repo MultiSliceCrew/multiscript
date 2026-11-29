@@ -37,6 +37,34 @@ typedef VarDecl =
   var name:String;
   var value:Null<Expr>;
   var constant:Bool;
+  var ?pattern:Pattern;
+}
+
+@:keep
+enum Pattern
+{
+  PArray(names:Array<Null<String>>, rest:Null<String>);
+  PObject(fields:Array<PatternField>, rest:Null<String>);
+}
+
+typedef PatternField =
+{
+  var key:String;
+  var name:String;
+  var value:Null<Expr>;
+}
+
+typedef MatchCase =
+{
+  var values:Array<Expr>;
+  var guard:Null<Expr>;
+  var value:Expr;
+}
+
+typedef EnumValue =
+{
+  var name:String;
+  var value:Null<Expr>;
 }
 
 typedef ClassField =
@@ -52,6 +80,8 @@ typedef ClassDecl =
   var parent:Null<Expr>;
   var fields:Array<ClassField>;
   var methods:Array<FunctionDecl>;
+  var ?getters:Array<FunctionDecl>;
+  var ?setters:Array<FunctionDecl>;
 }
 
 typedef SwitchCase =
@@ -101,4 +131,8 @@ enum ExprDef
   EClass(decl:ClassDecl);
   EImport(path:String, alias:Null<String>, file:Bool);
   EFunDecl(decl:FunctionDecl);
+  ESpread(value:Expr);
+  EMatch(subject:Expr, cases:Array<MatchCase>, fallback:Null<Expr>);
+  EEnum(name:String, values:Array<EnumValue>);
+  ESafeCall(target:Expr, args:Array<Expr>);
 }
