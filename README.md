@@ -41,6 +41,9 @@ var compiled = MultiScript.fromBytes(bytes, 'scripts/test.mss');
 | `get`, `set`, `exists` | Read and write script globals |
 | `compile(source)` | Compile to `.mss` bytes |
 | `onPrint` | Receive `print` output |
+| `update(elapsed)`, `destroy()` | Run timers, and clean up the script |
+| `on`, `off`, `emit`, `MultiScript.broadcast` | Script events |
+| `timeLimit`, `onError` | Stop slow calls, and handle errors from timers and events |
 | `importer` | Load `import "file.ms"` modules (String source or Bytes) |
 | `allowHaxeTypes`, `blockedTypes` | Control which Haxe types scripts can import |
 | `MultiScript.sharedGlobals` | Globals visible to every script |
@@ -178,6 +181,33 @@ print(format("{0} hit {name}", 1, {name: "bf"}), Rank.nameOf(5))
 - **New built-ins:** `format`, `zip`, `enumerate`, `sorted`, `reversed` and `math.roundTo`.
 - **New string methods:** `format`, `count`, `capitalize`.
 - **New array methods:** `unique`, `count`, `chunk`, `groupBy`, `sortBy`.
+
+### New in 1.2
+
+```js
+var hp: Float = 100
+fun heal(amount: Int = 10): Float => hp += amount
+
+var result = 5 |> double |> add(10)
+print([1, 2, 3, 4][1...3], "multislice"[5...10], [1, 2, 3][-2...3])
+
+on("noteHit", (note) => print("hit", note))
+emit("noteHit", 2)
+
+var id = every(0.5, (count) => print("tick", count))
+after(2, () => cancel(id))
+```
+
+- **Type hints:** `var x: Type`, `name: Type` parameters and `fun f(): Type` are accepted and ignored, so Haxe style code works.
+- **Pipe operator:** `value |> fn` calls `fn(value)`, and `value |> fn(a)` calls `fn(value, a)`.
+- **Slicing:** indexing an array or string with a range returns a slice. Negative bounds count from the end.
+- **Events:** `on`, `once`, `off` and `emit` work across every loaded script. From Haxe, use `script.on`, `script.emit` and `MultiScript.broadcast`.
+- **Timers:** `after(seconds, fn)`, `every(seconds, fn)` and `cancel(id)`. The host calls `script.update(elapsed)` every frame.
+- **Stack traces:** errors keep the script call stack. `MSError.describe()` prints it, and `stack()` returns it inside scripts.
+- **Time limit:** `script.timeLimit` stops calls that run longer than the given number of seconds.
+- **Error handler:** `script.onError` receives errors from timers and events instead of throwing them.
+- **Lifecycle:** `script.destroy()` calls `onDestroy`, stops the timers and removes the listeners of the script.
+- **New built-ins:** `pipe`, `compose`, `stack`, `on`, `once`, `off`, `emit`, `after`, `every`, `cancel`.
 
 ### Built-ins
 

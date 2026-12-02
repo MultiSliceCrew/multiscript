@@ -13,6 +13,7 @@ class Parser
   static final ASSIGN_OPS:Array<String> = ['=', '+=', '-=', '*=', '/=', '%=', '**=', '??=', '&=', '|=', '^=', '<<=', '>>='];
 
   static final BINARY_LEVELS:Array<Array<String>> = [
+    ['|>'],
     ['??'],
     ['||'],
     ['&&'],
@@ -145,6 +146,7 @@ class Parser
               continue;
             }
             final name:String = expectIdent();
+            skipTypeHint();
             final value:Null<Expr> = acceptPunct('=') ? parseExpr() : null;
             decls.push({name: name, value: value, constant: constant});
           }
@@ -451,6 +453,7 @@ class Parser
         do
         {
           final fieldName:String = expectIdent();
+          skipTypeHint();
           final value:Null<Expr> = acceptPunct('=') ? parseExpr() : null;
           decl.fields.push({name: fieldName, value: value, isStatic: isStatic});
         }
@@ -468,6 +471,61 @@ class Parser
     return decl;
   }
 
+  function skipTypeHint():Void
+  {
+    if (!acceptPunct(':')) return;
+    skipType();
+  }
+
+  function skipType():Void
+  {
+    acceptPunct('?');
+    if (acceptPunct('('))
+    {
+      var depth:Int = 1;
+      while (depth > 0)
+      {
+        if (types[pos] == Lexer.EOF) unexpected('")"');
+        if (peekPunct('(')) depth++;
+        else if (peekPunct(')')) depth--;
+        pos++;
+      }
+    }
+    else if (acceptPunct('{'))
+    {
+      var depth:Int = 1;
+      while (depth > 0)
+      {
+        if (types[pos] == Lexer.EOF) unexpected('"}"');
+        if (peekPunct('{')) depth++;
+        else if (peekPunct('}')) depth--;
+        pos++;
+      }
+    }
+    else
+    {
+      expectName();
+      while (acceptPunct('.')) expectName();
+      if (acceptPunct('<'))
+      {
+        var depth:Int = 1;
+        while (depth > 0)
+        {
+          if (types[pos] == Lexer.EOF) unexpected('">"');
+          if (peekPunct('<')) depth++;
+          else if (peekPunct('>')) depth--;
+          else if (peekPunct('>>')) depth -= 2;
+          pos++;
+        }
+      }
+    }
+    if (peekPunct('-') && peekPunct('>', 1))
+    {
+      pos += 2;
+      skipType();
+    }
+  }
+
   function parseParams():Array<Param>
   {
     final params:Array<Param> = [];
@@ -477,7 +535,9 @@ class Parser
       do
       {
         final rest:Bool = acceptPunct('...');
+        acceptPunct('?');
         final name:String = expectIdent();
+        skipTypeHint();
         final value:Null<Expr> = acceptPunct('=') ? parseExpr() : null;
         params.push({name: name, value: value, rest: rest});
       }
@@ -490,6 +550,7 @@ class Parser
   function parseFunctionRest(name:Null<String>, arrow:Bool):FunctionDecl
   {
     final params:Array<Param> = parseParams();
+    skipTypeHint();
     final line:Int = currentLine();
     final body:Expr = if (acceptPunct('=>'))
     {
@@ -565,6 +626,15 @@ class Parser
       if (!isOp) break;
       final op:String = texts[pos++];
       final right:Expr = parseBinary(level + 1);
+      if (op == '|>')
+      {
+        left = switch (right.e)
+        {
+          case ECall(target, args): make(ECall(target, [left].concat(args)), line);
+          default: make(ECall(right, [left]), line);
+        }
+        continue;
+      }
       left = op == '...' ? make(ERange(left, right), line) : make(EBinop(op, left, right), line);
     }
     return left;

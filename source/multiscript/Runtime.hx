@@ -88,7 +88,38 @@ class Runtime
 
   public var maxCallDepth:Int = 400;
 
+  public var deadline:Float = 0;
+
   var callDepth:Int = 0;
+
+  var ticks:Int = 0;
+
+  var callNames:Array<String> = [];
+
+  var callLines:Array<Int> = [];
+
+  public inline function tick():Void
+  {
+    if (deadline > 0 && (++ticks & 1023) == 0 && haxe.Timer.stamp() > deadline) timeout();
+  }
+
+  function timeout():Void
+  {
+    deadline = 0;
+    error('Script ran for longer than ' + script.timeLimit + ' seconds');
+  }
+
+  public function stackTrace(?currentLine:Int):Array<String>
+  {
+    final result:Array<String> = [];
+    var i:Int = callNames.length;
+    while (i-- > 0)
+    {
+      final at:Int = i == callNames.length - 1 ? (currentLine ?? line) : callLines[i + 1];
+      result.push(callNames[i] + ' (' + file + ':' + at + ')');
+    }
+    return result;
+  }
 
   var builtins:Null<Map<String, Dynamic>> = null;
 
@@ -209,16 +240,36 @@ class Runtime
     }
 
     final savedLine:Int = line;
+    callNames.push(info.name);
+    callLines.push(line);
+    tick();
     try
     {
       info.body(frame);
     }
     catch (e:Dynamic)
     {
+      if (Std.isOfType(e, MSError))
+      {
+        final failure:MSError = e;
+        if (failure.scriptStack == null)
+        {
+          failure.scriptStack = stackTrace(failure.line);
+        }
+      }
+      else if (Std.isOfType(e, MSThrow))
+      {
+        final thrown:MSThrow = e;
+        if (thrown.scriptStack == null) thrown.scriptStack = stackTrace();
+      }
+      callNames.pop();
+      callLines.pop();
       callDepth--;
       flow = FLOW_NONE;
       throw e;
     }
+    callNames.pop();
+    callLines.pop();
     callDepth--;
     line = savedLine;
 
@@ -507,9 +558,29 @@ class Runtime
     return value;
   }
 
+  public function slice(target:Dynamic, range:MSRange):Dynamic
+  {
+    if (Std.isOfType(target, Array))
+    {
+      final array:Array<Dynamic> = target;
+      var from:Int = range.from < 0 ? range.from + array.length : range.from;
+      var to:Int = range.to < 0 ? range.to + array.length : range.to;
+      return array.slice(from, to);
+    }
+    if (Std.isOfType(target, String))
+    {
+      final text:String = target;
+      var from:Int = range.from < 0 ? range.from + text.length : range.from;
+      var to:Int = range.to < 0 ? range.to + text.length : range.to;
+      return text.substring(from, to);
+    }
+    return error('Cannot slice ' + typeOf(target));
+  }
+
   public function getIndex(target:Dynamic, index:Dynamic):Dynamic
   {
     if (target == null) return error('Cannot index null');
+    if (Std.isOfType(index, MSRange) && (Std.isOfType(target, Array) || Std.isOfType(target, String))) return slice(target, index);
     if (Std.isOfType(target, Array))
     {
       final array:Array<Dynamic> = target;

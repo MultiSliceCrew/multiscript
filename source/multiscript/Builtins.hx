@@ -73,6 +73,37 @@ class Builtins
       return items;
     });
 
+    define('on', args -> {
+      rt.script.on(rt.stringify(args[0]), args[1]);
+      return null;
+    });
+    define('once', args -> {
+      rt.script.on(rt.stringify(args[0]), args[1], true);
+      return null;
+    });
+    define('off', args -> {
+      rt.script.off(rt.stringify(args[0]), args[1]);
+      return null;
+    });
+    define('emit', args -> rt.script.emit(rt.stringify(args[0]), args.slice(1)));
+    define('after', args -> rt.script.after(toFloat(args[0]), args[1]));
+    define('every', args -> rt.script.every(toFloat(args[0]), args[1]));
+    define('cancel', args -> rt.script.cancelTimer(toInt(args[0])));
+    define('stack', args -> rt.stackTrace());
+    define('pipe', args -> {
+      var value:Dynamic = args[0];
+      for (i in 1...args.length) value = rt.callValue(args[i], [value]);
+      return value;
+    });
+    define('compose', args -> {
+      final fns:Array<Dynamic> = args.copy();
+      return Reflect.makeVarArgs(inner -> {
+        var value:Dynamic = inner[0];
+        for (fn in fns) value = rt.callValue(fn, [value]);
+        return value;
+      });
+    });
+
     map.set('math', createMath(rt));
     map.set('json', createJson(rt));
     return map;

@@ -534,6 +534,7 @@ class Compiler
           while (runtime.truthy(c(f)))
           {
             b(f);
+            runtime.tick();
             if (runtime.flow != Runtime.FLOW_NONE)
             {
               if (runtime.flow == Runtime.FLOW_BREAK)
@@ -555,6 +556,7 @@ class Compiler
           do
           {
             b(f);
+            runtime.tick();
             if (runtime.flow != Runtime.FLOW_NONE)
             {
               if (runtime.flow == Runtime.FLOW_BREAK)
@@ -882,6 +884,7 @@ class Compiler
           f.slots[valueSlot] = i;
           loopBody(f);
           i++;
+          runtime.tick();
           if (runtime.flow != Runtime.FLOW_NONE)
           {
             if (runtime.flow == Runtime.FLOW_BREAK)
@@ -911,6 +914,7 @@ class Compiler
         {
           f.slots[valueSlot] = iterator.next();
           loopBody(f);
+          runtime.tick();
           if (runtime.flow != Runtime.FLOW_NONE)
           {
             if (runtime.flow == Runtime.FLOW_BREAK)
@@ -934,6 +938,7 @@ class Compiler
         f.slots[keySlot] = pair.key;
         f.slots[valueSlot] = pair.value;
         loopBody(f);
+        runtime.tick();
         if (runtime.flow != Runtime.FLOW_NONE)
         {
           if (runtime.flow == Runtime.FLOW_BREAK)
