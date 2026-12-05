@@ -89,6 +89,10 @@ class Builtins
     define('after', args -> rt.script.after(toFloat(args[0]), args[1]));
     define('every', args -> rt.script.every(toFloat(args[0]), args[1]));
     define('cancel', args -> rt.script.cancelTimer(toInt(args[0])));
+    define('tween', args -> rt.script.tween(args[0], args[1], toFloat(args[2]), args[3], args[4]));
+    define('sequence', args -> rt.script.sequence(args));
+    define('repeatSequence', args -> rt.script.sequence(args.slice(1), toInt(args[0])));
+    define('ease', args -> Motion.Ease.apply(rt.stringify(args[0]), toFloat(args[1])));
     define('stack', args -> rt.stackTrace());
     define('pipe', args -> {
       var value:Dynamic = args[0];

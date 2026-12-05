@@ -47,6 +47,10 @@ class MultiScript
 
   var timers:Array<ScriptTimer> = [];
 
+  var tweens:Array<Motion.ScriptTween> = [];
+
+  var sequences:Array<Motion.ScriptSequence> = [];
+
   var nextTimerId:Int = 1;
 
   var modules:Map<String, MSModule>;
@@ -106,6 +110,100 @@ class MultiScript
     final info:FunctionInfo = new Compiler(runtime, name).compileProgram(program);
     executed = true;
     return guard(() -> runtime.invokeInfo(info, null, null, []));
+  }
+
+  /**
+   * Runs new source in place of the current one and keeps the data the script had, so edits apply without losing state.
+   * Functions and classes come from the new source, values of variables are kept, and `onReload` is called if the script has it.
+   * @return False when the new source has an error, in which case the old code keeps running.
+   */
+  public function reload(source:String):Bool
+  {
+    if (destroyed) return false;
+    final newProgram:Expr = try parse(source, name) catch (e:MSError)
+    {
+      if (onError != null) onError(e);
+      return false;
+    }
+
+    final saved:Map<String, Dynamic> = runtime.globals.copy();
+    final savedConstants:Map<String, Bool> = runtime.constants.copy();
+    cancelAllTimers();
+    for (event in [for (key in listeners.keys()) key]) off(event);
+    runtime.globals.clear();
+    runtime.constants.clear();
+    program = newProgram;
+
+    try
+    {
+      execute();
+    }
+    catch (e:MSError)
+    {
+      runtime.globals = saved;
+      runtime.constants = savedConstants;
+      if (onError != null) onError(e);
+      else
+        throw e;
+      return false;
+    }
+
+    for (key => value in saved)
+    {
+      if (isCode(value)) continue;
+      if (!runtime.globals.exists(key))
+      {
+        runtime.globals.set(key, value);
+        continue;
+      }
+      if (runtime.constants.exists(key) || isCode(runtime.globals.get(key))) continue;
+      runtime.globals.set(key, value);
+    }
+
+    final hook:Dynamic = runtime.globals.get('onReload');
+    if (hook != null) safely(() -> runtime.callValue(hook, []));
+    return true;
+  }
+
+  static function isCode(value:Dynamic):Bool
+  {
+    return Std.isOfType(value, MSFunction) || Std.isOfType(value, MSClass) || Std.isOfType(value, Class) || Std.isOfType(value, Enum)
+      || Reflect.isFunction(value);
+  }
+
+  /**
+   * Starts counting calls and time for every script function.
+   */
+  public function startProfile():Void
+  {
+    runtime.profile.clear();
+    runtime.profiling = true;
+  }
+
+  /**
+   * Stops profiling and returns the functions, slowest first. `time` includes the functions they call and `self` does not.
+   */
+  public function stopProfile():Array<{name:String, calls:Int, time:Float, self:Float}>
+  {
+    runtime.profiling = false;
+    return profileResults();
+  }
+
+  public function profileResults():Array<{name:String, calls:Int, time:Float, self:Float}>
+  {
+    final result = [for (name => entry in runtime.profile) {name: name, calls: entry.calls, time: entry.time, self: entry.self}];
+    result.sort((a, b) -> a.self < b.self ? 1 : (a.self > b.self ? -1 : 0));
+    return result;
+  }
+
+  public function profileReport(limit:Int = 15):String
+  {
+    final lines:Array<String> = [];
+    for (entry in profileResults().slice(0, limit))
+    {
+      lines.push('${entry.name}: ${entry.calls} calls, ${Math.round(entry.self * 100000) / 100} ms self, ${Math.round(entry.time * 100000) / 100} ms total');
+    }
+    return lines.length == 0 ? 'No calls were profiled' : lines.join('\n');
   }
 
   public function exists(key:String):Bool
@@ -256,12 +354,161 @@ class MultiScript
         return true;
       }
     }
+    for (tween in tweens)
+    {
+      if (tween.id == id && !tween.cancelled)
+      {
+        tween.cancelled = true;
+        return true;
+      }
+    }
+    for (sequence in sequences)
+    {
+      if (sequence.id == id && !sequence.cancelled)
+      {
+        sequence.cancelled = true;
+        return true;
+      }
+    }
     return false;
   }
 
   public function cancelAllTimers():Void
   {
     for (timer in timers) timer.cancelled = true;
+    for (tween in tweens) tween.cancelled = true;
+    for (sequence in sequences) sequence.cancelled = true;
+  }
+
+  /**
+   * Animates number fields of `target` to the values in `props` over `duration` seconds.
+   * `options` is an ease name, or an object with `ease`, `delay`, `type` (`once`, `loop` or `pingpong`), `onUpdate` and `onComplete`.
+   */
+  public function tween(target:Dynamic, props:Dynamic, duration:Float, ?options:Dynamic, ?onComplete:Dynamic):Int
+  {
+    if (target == null || props == null) return -1;
+    final tween:Motion.ScriptTween = new Motion.ScriptTween(nextTimerId++, target, props, Math.max(0, duration));
+    if (Std.isOfType(options, String)) tween.ease = Motion.Ease.get(options);
+    else if (options != null)
+    {
+      final ease:Dynamic = runtime.getField(options, 'ease');
+      if (ease != null) tween.ease = Std.isOfType(ease, String) ? Motion.Ease.get(ease) : t -> runtime.callValue(ease, [t]);
+      final delay:Dynamic = runtime.getField(options, 'delay');
+      if (delay != null) tween.delay = Std.parseFloat(Std.string(delay));
+      final type:Dynamic = runtime.getField(options, 'type');
+      if (type != null) tween.type = Std.string(type);
+      tween.onUpdate = runtime.getField(options, 'onUpdate');
+      tween.onComplete = runtime.getField(options, 'onComplete');
+    }
+    if (onComplete != null) tween.onComplete = onComplete;
+    tweens.push(tween);
+    return tween.id;
+  }
+
+  /**
+   * Runs steps one after another: a number waits that many seconds and a function is called.
+   * `loops` repeats the whole sequence, 0 forever.
+   */
+  public function sequence(steps:Array<Dynamic>, loops:Int = 1):Int
+  {
+    final sequence:Motion.ScriptSequence = new Motion.ScriptSequence(nextTimerId++, steps.copy(), loops);
+    sequences.push(sequence);
+    advanceSequence(sequence, 0);
+    return sequence.id;
+  }
+
+  public var tweenCount(get, never):Int;
+
+  function get_tweenCount():Int
+  {
+    var count:Int = 0;
+    for (tween in tweens) if (!tween.cancelled) count++;
+    return count;
+  }
+
+  function updateTweens(elapsed:Float):Void
+  {
+    for (tween in tweens.copy())
+    {
+      if (tween.cancelled) continue;
+      var step:Float = elapsed;
+      if (tween.delay > 0)
+      {
+        tween.delay -= step;
+        if (tween.delay > 0) continue;
+        step = -tween.delay;
+        tween.delay = 0;
+      }
+      if (tween.fields == null)
+      {
+        tween.fields = [];
+        for (pair in runtime.iteratePairs(tween.props))
+        {
+          final name:String = Std.string(pair.key);
+          final from:Float = Std.parseFloat(Std.string(runtime.getField(tween.target, name)));
+          final to:Float = Std.parseFloat(Std.string(pair.value));
+          tween.fields.push({name: name, from: Math.isNaN(from) ? 0 : from, to: Math.isNaN(to) ? 0 : to});
+        }
+      }
+      tween.time += step;
+      var progress:Float = tween.duration <= 0 ? 1 : Math.min(1, tween.time / tween.duration);
+      final finished:Bool = progress >= 1;
+      final eased:Float = tween.ease(tween.forward ? progress : 1 - progress);
+      safely(() -> {
+        for (field in tween.fields) runtime.setField(tween.target, field.name, field.from + (field.to - field.from) * eased);
+        if (tween.onUpdate != null) runtime.callValue(tween.onUpdate, [eased]);
+        return null;
+      });
+      if (!finished) continue;
+      switch (tween.type)
+      {
+        case 'loop':
+          tween.time = 0;
+        case 'pingpong':
+          tween.time = 0;
+          tween.forward = !tween.forward;
+        default:
+          tween.cancelled = true;
+      }
+      if (tween.onComplete != null) safely(() -> runtime.callValue(tween.onComplete, [tween.id]));
+    }
+    tweens = [for (tween in tweens) if (!tween.cancelled) tween];
+  }
+
+  function advanceSequence(sequence:Motion.ScriptSequence, elapsed:Float):Void
+  {
+    if (sequence.cancelled) return;
+    sequence.wait -= elapsed;
+    var guardSteps:Int = 0;
+    while (!sequence.cancelled && sequence.wait <= 0 && guardSteps++ < 1000)
+    {
+      if (sequence.index >= sequence.steps.length)
+      {
+        sequence.loops--;
+        if (sequence.loops == 0 || sequence.steps.length == 0)
+        {
+          sequence.cancelled = true;
+          return;
+        }
+        if (sequence.loops < 0) sequence.loops = 0;
+        sequence.index = 0;
+      }
+      final step:Dynamic = sequence.steps[sequence.index++];
+      if (Runtime.isNumber(step))
+      {
+        sequence.wait += (step : Float);
+      }
+      else if (step != null)
+      {
+        safely(() -> runtime.callValue(step, [sequence.index - 1]));
+      }
+    }
+  }
+
+  function updateSequences(elapsed:Float):Void
+  {
+    for (sequence in sequences.copy()) advanceSequence(sequence, elapsed);
+    sequences = [for (sequence in sequences) if (!sequence.cancelled) sequence];
   }
 
   public var timerCount(get, never):Int;
@@ -275,7 +522,10 @@ class MultiScript
 
   public function update(elapsed:Float):Void
   {
-    if (destroyed || timers.length == 0) return;
+    if (destroyed) return;
+    if (tweens.length > 0) updateTweens(elapsed);
+    if (sequences.length > 0) updateSequences(elapsed);
+    if (timers.length == 0) return;
     for (timer in timers.copy())
     {
       if (timer.cancelled) continue;
@@ -301,6 +551,8 @@ class MultiScript
     if (hook != null) safely(() -> runtime.callValue(hook, []));
     destroyed = true;
     timers = [];
+    tweens = [];
+    sequences = [];
     for (event in [for (key in listeners.keys()) key]) off(event);
   }
 
