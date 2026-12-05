@@ -247,6 +247,11 @@ class Parser
           skipSemicolons();
           return make(EThrow(value), line);
 
+        case 'defer' if (pos + 1 < types.length && (types[pos + 1] == Lexer.IDENT || peekPunct('{', 1)) && lines[pos] == lines[pos + 1]):
+          pos++;
+          final body:Expr = parseStatement();
+          return make(EDefer(body), line);
+
         case 'try':
           pos++;
           final body:Expr = parseStatement();

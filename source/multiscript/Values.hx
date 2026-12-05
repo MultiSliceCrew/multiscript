@@ -10,6 +10,8 @@ class Frame
 
   public var self:Dynamic;
 
+  public var defers:Null<Array<Void->Void>> = null;
+
   public function new(size:Int, parent:Null<Frame>, self:Dynamic)
   {
     slots = size > 0 ? [for (_ in 0...size) null] : [];

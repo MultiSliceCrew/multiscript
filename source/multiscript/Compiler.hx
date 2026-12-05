@@ -641,6 +641,14 @@ class Compiler
       case ESpread(_):
         return fail('Spread "..." can only be used in arrays, objects and calls', line);
 
+      case EDefer(body):
+        final deferred:Eval = compile(body);
+        return f -> {
+          if (f.defers == null) f.defers = [];
+          f.defers.push(() -> deferred(f));
+          return null;
+        };
+
       case ESafeCall(target, args):
         final callee:Eval = compile(target);
         final argsEval:Frame->Array<Dynamic> = compileArgs(args);

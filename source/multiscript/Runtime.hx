@@ -84,6 +84,28 @@ class Runtime
 
   public var constants:Map<String, Bool> = new Map();
 
+  public var profiling:Bool = false;
+
+  public var profile:Map<String, {calls:Int, time:Float, self:Float}> = new Map();
+
+  var profileChild:Array<Float> = [];
+
+  function recordProfile(name:String, started:Float):Void
+  {
+    final elapsed:Float = haxe.Timer.stamp() - started;
+    final children:Float = profileChild.pop() ?? 0;
+    var entry = profile.get(name);
+    if (entry == null)
+    {
+      entry = {calls: 0, time: 0, self: 0};
+      profile.set(name, entry);
+    }
+    entry.calls++;
+    entry.time += elapsed;
+    entry.self += Math.max(0, elapsed - children);
+    if (profileChild.length > 0) profileChild[profileChild.length - 1] += elapsed;
+  }
+
   public var script(default, null):MultiScript;
 
   public var maxCallDepth:Int = 400;
@@ -216,6 +238,19 @@ class Runtime
     return fn.runtime.invokeInfo(fn.info, fn.closure, self, args);
   }
 
+  function runDefers(frame:Frame):Void
+  {
+    final defers:Array<Void->Void> = frame.defers;
+    frame.defers = null;
+    var index:Int = defers.length - 1;
+    while (index >= 0)
+    {
+      defers[index]();
+      flow = FLOW_NONE;
+      index--;
+    }
+  }
+
   public function invokeInfo(info:FunctionInfo, closure:Null<Frame>, self:Dynamic, args:Array<Dynamic>):Dynamic
   {
     final frame:Frame = new Frame(info.slots, closure, self);
@@ -242,13 +277,30 @@ class Runtime
     final savedLine:Int = line;
     callNames.push(info.name);
     callLines.push(line);
+    final profiled:Bool = profiling;
+    final started:Float = profiled ? haxe.Timer.stamp() : 0;
+    if (profiled) profileChild.push(0);
     tick();
     try
     {
       info.body(frame);
+      if (frame.defers != null)
+      {
+        final savedFlow:Int = flow;
+        final savedReturn:Dynamic = returnValue;
+        flow = FLOW_NONE;
+        runDefers(frame);
+        flow = savedFlow;
+        returnValue = savedReturn;
+      }
     }
     catch (e:Dynamic)
     {
+      if (frame.defers != null)
+      {
+        flow = FLOW_NONE;
+        runDefers(frame);
+      }
       if (Std.isOfType(e, MSError))
       {
         final failure:MSError = e;
@@ -266,11 +318,13 @@ class Runtime
       callLines.pop();
       callDepth--;
       flow = FLOW_NONE;
+      if (profiled) recordProfile(info.name, started);
       throw e;
     }
     callNames.pop();
     callLines.pop();
     callDepth--;
+    if (profiled) recordProfile(info.name, started);
     line = savedLine;
 
     if (flow == FLOW_RETURN)

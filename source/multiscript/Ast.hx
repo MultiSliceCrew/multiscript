@@ -135,4 +135,5 @@ enum ExprDef
   EMatch(subject:Expr, cases:Array<MatchCase>, fallback:Null<Expr>);
   EEnum(name:String, values:Array<EnumValue>);
   ESafeCall(target:Expr, args:Array<Expr>);
+  EDefer(body:Expr);
 }
