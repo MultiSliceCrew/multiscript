@@ -209,7 +209,39 @@ after(2, () => cancel(id))
 - **Lifecycle:** `script.destroy()` calls `onDestroy`, stops the timers and removes the listeners of the script.
 - **New built-ins:** `pipe`, `compose`, `stack`, `on`, `once`, `off`, `emit`, `after`, `every`, `cancel`.
 
-### Built-ins
+### New in 1.3
+
+```js
+fun playCutscene() {
+  busy = true
+  defer busy = false
+  if (skipped) return
+  runCutscene()
+}
+
+var box = {x: 0, alpha: 1}
+tween(box, {x: 300}, 0.5, "quadOut")
+tween(box, {alpha: 0}, 1, {ease: "sineInOut", delay: 0.5, type: "pingpong", onComplete: () => print("faded")})
+
+sequence(
+  () => show("3"), 1,
+  () => show("2"), 1,
+  () => show("1"), 1,
+  () => show("GO!")
+)
+repeatSequence(3, () => flash(), 0.2)
+
+print(ease("bounceOut", 0.5))
+```
+
+- **`defer`:** runs a statement or block when the function returns, throws or ends, the last `defer` first. Inside loops it still waits for the function to end. `defer` can still be used as a variable name.
+- **`tween(target, props, seconds, ease or options, onComplete)`:** animates number fields of script objects or Haxe objects. Options are `ease` (a name or a function), `delay`, `type` (`once`, `loop` or `pingpong`), `onUpdate` and `onComplete`. It returns an id for `cancel(id)`.
+- **Easings:** `linear`, `smoothStep`, `smootherStep`, and `In`, `Out` and `InOut` versions of `quad`, `cube`, `quart`, `quint`, `sine`, `expo`, `circ`, `back`, `elastic` and `bounce`. `ease(name, t)` returns the eased value.
+- **`sequence(...steps)`:** numbers wait that many seconds and functions are called, one after another. `repeatSequence(times, ...steps)` repeats it, 0 means forever. It returns an id for `cancel(id)`.
+- **Hot reload:** `script.reload(source)` runs new code and keeps the values of variables and anything set from Haxe. Functions and classes come from the new code, `onReload()` is called, and an error in the new code keeps the old one running.
+- **Profiler:** `script.startProfile()`, then `script.stopProfile()` returns every function with its calls, total time and own time, and `script.profileReport()` prints it.
+
+Tweens and sequences run in `script.update(elapsed)`, like timers.
 
 `print`, `str`, `int`, `float`, `bool`, `len`, `typeof`, `keys`, `values`, `has`, `range`, `assert`, `error`, `time`, `chr`, `ord`, `isInstance`, `call`, `copy`, `map`.
 
